@@ -1,0 +1,380 @@
+openapi: 3.0.0
+info:
+  title: Ticket Booking System API
+  version: 1.0.0
+  description: |
+    Production-ready backend for a Ticket Booking System.
+    Features concurrency protection using Postgres row-level locking.
+servers:
+  - url: http://localhost:3000
+    description: Local Development Server
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Show:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: "The Lion King"
+        startTime:
+          type: string
+          format: date-time
+          example: "2023-12-25T19:00:00.000Z"
+        totalSeats:
+          type: integer
+          example: 100
+        availableSeats:
+          type: integer
+          description: Calculated field for list availability
+          example: 45
+    
+    Seat:
+      type: object
+      properties:
+        id:
+          type: integer
+        row:
+          type: string
+        number:
+          type: integer
+        status:
+          type: string
+          enum: [AVAILABLE, RESERVED, BOOKED]
+    
+    Booking:
+      type: object
+      properties:
+        id:
+          type: integer
+        showId:
+          type: integer
+        userId:
+          type: integer
+        seats:
+          type: array
+          items:
+            type: integer
+        status:
+          type: string
+          enum: [PENDING, CONFIRMED, FAILED]
+        createdAt:
+          type: string
+          format: date-time
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [USER, ADMIN]
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 6
+                role:
+                  type: string
+                  enum: [USER, ADMIN]
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  token:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        '400':
+          description: Bad Request (Missing fields or email exists)
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  token:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        '401':
+          description: Invalid email or password
+
+  /admin/shows:
+    get:
+      tags: [Admin]
+      summary: List all shows (Admin View)
+      description: Returns shows with global usage stats.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      shows:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Show'
+    post:
+      tags: [Admin]
+      summary: Create a new show
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, startTime, totalSeats]
+              properties:
+                name:
+                  type: string
+                startTime:
+                  type: string
+                  format: date-time
+                totalSeats:
+                  type: integer
+                  minimum: 1
+      responses:
+        '201':
+          description: Show created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      show:
+                        $ref: '#/components/schemas/Show'
+
+  /shows:
+    get:
+      tags: [Shows]
+      summary: List available shows
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      shows:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Show'
+
+  /shows/{id}/seats:
+    get:
+      tags: [Shows]
+      summary: Get seat map for a show
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      seats:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Seat'
+
+  /shows/{id}/book:
+    post:
+      tags: [Booking]
+      summary: Book seats (Atomic & Concurrent)
+      description: |
+        Attempts to reserve and book seats. 
+        Uses optimistic checking + pessimistic DB locking to prevent double booking.
+        Simulates payment processing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, seats]
+              properties:
+                userId:
+                  type: integer
+                  example: 123
+                seats:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 1
+                  example: [1, 2]
+      responses:
+        '201':
+          description: Booking Confirmed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      bookingId:
+                        type: integer
+        '400':
+          description: Validation Error (Invalid ID, Empty seats)
+        '402':
+          description: Payment Failed
+        '409':
+          description: Conflict - Seats already booked/reserved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: 
+                    type: string
+                    example: error
+                  message:
+                    type: string
+                    example: "Seats 5,6 are no longer available"
+
+  /bookings/{id}:
+    get:
+      tags: [Booking]
+      summary: Get booking details
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      booking:
+                        $ref: '#/components/schemas/Booking'

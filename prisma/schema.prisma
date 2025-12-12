@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Show {
+  id         Int      @id @default(autoincrement())
+  name       String
+  startTime  DateTime
+  totalSeats Int
+  createdAt  DateTime @default(now())
+  seats      Seat[]
+  bookings   Booking[]
+}
+
+enum SeatStatus {
+  AVAILABLE
+  RESERVED
+  BOOKED
+}
+
+model Seat {
+  id      Int        @id @default(autoincrement())
+  showId  Int
+  row     String
+  number  Int
+  status  SeatStatus @default(AVAILABLE)
+  version Int        @default(0)
+  show    Show       @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@unique([showId, row, number])
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+model Booking {
+  id        Int           @id @default(autoincrement())
+  showId    Int
+  userId    Int
+  seats     Json
+  status    BookingStatus @default(PENDING)
+  createdAt DateTime      @default(now())
+  expiresAt DateTime?
+  show      Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id])
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model User {
+  id       Int       @id @default(autoincrement())
+  email    String    @unique
+  password String
+  name     String
+  role     Role      @default(USER)
+  bookings Booking[]
+}
